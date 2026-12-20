@@ -68,6 +68,12 @@ public class ProjectMetricsAnalyzer {
 
     private final List<ClassMetricCalculator> calculators; // build once
 
+    /**
+     * Default number of analysis workers: the processor count, capped at 4. Every worker keeps its own
+     * symbol solver and caches, so memory grows with the worker count while the speed-up flattens out.
+     */
+    public static final int DEFAULT_THREADS = Math.min(4, Runtime.getRuntime().availableProcessors());
+
     /** Number of analysis workers; 1 runs the original sequential path. */
     @Getter
     private final int threads;
@@ -80,10 +86,10 @@ public class ProjectMetricsAnalyzer {
     private static final Logger logger = LogManager.getLogger(ProjectMetricsAnalyzer.class);
 
     /**
-     * Creates an analyzer that uses one worker per available processor.
+     * Creates an analyzer that uses {@link #DEFAULT_THREADS} workers.
      */
     public ProjectMetricsAnalyzer(Project project) {
-        this(project, Runtime.getRuntime().availableProcessors());
+        this(project, DEFAULT_THREADS);
     }
 
     /**

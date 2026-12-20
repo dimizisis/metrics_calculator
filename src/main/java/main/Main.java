@@ -65,12 +65,12 @@ public class Main {
                 .longOpt("threads")
                 .hasArg()
                 .argName("n")
-                .desc("Number of analysis threads (default: number of processors, 1 = sequential)")
+                .desc("Number of analysis threads (default: number of processors, at most 4; 1 = sequential)")
                 .get());
     }
 
     private static int getThreads(CommandLine cmd) {
-        int defaultThreads = Runtime.getRuntime().availableProcessors();
+        int defaultThreads = ProjectMetricsAnalyzer.DEFAULT_THREADS;
         if (!cmd.hasOption("t"))
             return defaultThreads;
         try {
