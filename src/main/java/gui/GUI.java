@@ -90,7 +90,7 @@ public class GUI extends JFrame{
         setResizable(false);
         setBackground(new Color(227));
 
-        Objects.requireNonNull(calculateBtn).addActionListener(e -> EventQueue.invokeLater(() -> new CalculationThread().start()));
+        Objects.requireNonNull(calculateBtn).addActionListener(e -> startCalculation());
 
         Objects.requireNonNull(selectInDirBtn).addActionListener(arg0 -> {
             dirChooser.setCurrentDirectory(new File(System.getProperty("user.dir")));
@@ -110,51 +110,90 @@ public class GUI extends JFrame{
         });
     }
 
-    private class PercentageUpdateThread extends Thread {
+    /**
+     * Runs on the EDT: validates input, locks the UI and hands the heavy work to a virtual thread.
+     */
+    private void startCalculation() {
+        String inputDir = inputDirTextField.getText();
+        String outputDir = outputDirTextField.getText();
+        if (inputDir.isEmpty() || !new File(inputDir).isDirectory()) {
+            JOptionPane.showMessageDialog(null, "No input directory is set.", "I/O Error", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+        if (outputDir.isEmpty() || !new File(outputDir).isDirectory()) {
+            JOptionPane.showMessageDialog(null, "No output directory is set.", "I/O Error", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+        calculateBtn.setEnabled(false);
+        selectInDirBtn.setEnabled(false);
+        selectOutDirBtn.setEnabled(false);
+        inputDirTextField.setEnabled(false);
+        outputDirTextField.setEnabled(false);
+        loadingSpinnerPanel.setVisible(true);
+        setSize(new Dimension(370, 185));
+        Thread.ofVirtual().name("calculation").start(new CalculationTask(inputDir, outputDir));
+    }
+
+    /** Shows a dialog and resets the window; may be called from any thread. */
+    private void finishOnEdt(String message, String title, int messageType) {
+        SwingUtilities.invokeLater(() -> {
+            JOptionPane.showMessageDialog(null, message, title, messageType);
+            init();
+        });
+    }
+
+    private class PercentageUpdateTask implements Runnable {
         private final ProjectMetricsAnalyzer mc;
-        public PercentageUpdateThread(ProjectMetricsAnalyzer mc) {
+        public PercentageUpdateTask(ProjectMetricsAnalyzer mc) {
             this.mc = mc;
         }
         @Override
         public void run() {
-            int progress;
-            while ((progress = mc.getOverallProgress().get()) <= 100)
-                percentageLabel.setText(progress + "%");
+            try {
+                int progress;
+                while ((progress = mc.getOverallProgress().get()) < 100) {
+                    String text = progress + "%";
+                    SwingUtilities.invokeLater(() -> percentageLabel.setText(text));
+                    // Yield the carrier thread instead of busy-spinning on it.
+                    Thread.sleep(50);
+                }
+                SwingUtilities.invokeLater(() -> percentageLabel.setText("100%"));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 
-    private class CalculationThread extends Thread {
+    /** Runs off the EDT; touches Swing only via {@link SwingUtilities#invokeLater}. */
+    private class CalculationTask implements Runnable {
+        private final String inputDir;
+        private final String outputDir;
+
+        CalculationTask(String inputDir, String outputDir) {
+            this.inputDir = inputDir;
+            this.outputDir = outputDir;
+        }
+
         @Override
         public void run() {
-            super.run();
             try {
-                if (inputDirTextField.getText().isEmpty() || !new File(inputDirTextField.getText()).isDirectory()) {
-                    JOptionPane.showMessageDialog(null, "No input directory is set.", "I/O Error", JOptionPane.ERROR_MESSAGE);
+                ProjectMetricsAnalyzer mc = new ProjectMetricsAnalyzer(new Project(inputDir));
+                Thread progressUpdater = Thread.ofVirtual().name("percentage-update").start(new PercentageUpdateTask(mc));
+                int result;
+                try {
+                    result = mc.start();
+                } finally {
+                    // Stop the updater even if progress never reached 100% (e.g. failure or no classes).
+                    progressUpdater.interrupt();
+                }
+                if (result == -1) {
+                    finishOnEdt("No classes could be identified!", "Parsing Error", JOptionPane.ERROR_MESSAGE);
                     return;
                 }
-                if (outputDirTextField.getText().isEmpty() || !(new File(outputDirTextField.getText()).isDirectory())) {
-                    JOptionPane.showMessageDialog(null, "No output directory is set.", "I/O Error", JOptionPane.ERROR_MESSAGE);
-                    return;
-                }
-                calculateBtn.setEnabled(false);
-                selectInDirBtn.setEnabled(false);
-                selectOutDirBtn.setEnabled(false);
-                inputDirTextField.setEnabled(false);
-                outputDirTextField.setEnabled(false);
-                loadingSpinnerPanel.setVisible(true);
-                setSize(new Dimension(370, 185));
-                Project project = new Project(inputDirTextField.getText());
-                ProjectMetricsAnalyzer mc = new ProjectMetricsAnalyzer(project);
-                new PercentageUpdateThread(mc).start();
-                if (mc.start() == -1) {
-                    JOptionPane.showMessageDialog(null, "No classes could be identified!", "Parsing Error", JOptionPane.ERROR_MESSAGE);
-                    init();
-                    return;
-                }
-                ResultPrinter.printCSV(mc, outputDirTextField.getText() + "/analysis_" + System.currentTimeMillis() / 1000 + ".csv");
-                JOptionPane.showMessageDialog(null, "Calculation complete! File with calculations saved in "+ outputDirTextField.getText(), "Success!", JOptionPane.INFORMATION_MESSAGE);
-                init();
-            } catch (Exception ignored) {
+                ResultPrinter.printCSV(mc, outputDir + "/analysis_" + System.currentTimeMillis() / 1000 + ".csv");
+                finishOnEdt("Calculation complete! File with calculations saved in " + outputDir, "Success!", JOptionPane.INFORMATION_MESSAGE);
+            } catch (Exception e) {
+                finishOnEdt("Calculation failed: " + e.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
             }
         }
     }

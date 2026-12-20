@@ -58,13 +58,12 @@ public class ProjectMetricsAnalyzer {
 
     private final List<ClassMetricCalculator> calculators; // build once
 
-    private AtomicInteger fileAnalysisProgressPercentage;
+    private final AtomicInteger fileAnalysisProgressPercentage = new AtomicInteger(1);
 
     private static final Logger logger = LogManager.getLogger(ProjectMetricsAnalyzer.class);
 
     public ProjectMetricsAnalyzer(Project project) {
         this.project = project;
-        this.fileAnalysisProgressPercentage = new AtomicInteger(1);
         this.calculators = buildCalculators();
     }
 
@@ -179,7 +178,7 @@ public class ProjectMetricsAnalyzer {
                             analyzeCompilationUnit(res.getResult().get());
 
                             int totalPct = overallFileAnalysisProgress.getAndIncrement() * 100 / Math.max(1, getProject().getJavaFiles().size());
-                            setOverallProgress(new AtomicInteger(totalPct != 0 ? totalPct : 1));
+                            setOverallProgress(totalPct != 0 ? totalPct : 1);
                         });
             } catch (Exception ignored) {
             }
@@ -270,9 +269,9 @@ public class ProjectMetricsAnalyzer {
     /** *
      * Set the overall progress of the file analysis.
      *
-     * @param fileAnalysisProgressPercentage AtomicInteger representing the overall progress percentage.
+     * @param percentage the overall progress percentage.
      */
-    public void setOverallProgress(AtomicInteger fileAnalysisProgressPercentage) {
-        this.fileAnalysisProgressPercentage = fileAnalysisProgressPercentage;
+    public void setOverallProgress(int percentage) {
+        fileAnalysisProgressPercentage.set(percentage);
     }
 }
