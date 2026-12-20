@@ -1,5 +1,6 @@
 package main;
 
+import analysis.AnalysisBounds;
 import analysis.ProjectAnalysisBounds;
 import calculator.single.ClassMetricCalculator;
 import calculator.single.impl.cohesion.CamcCalculator;
@@ -22,6 +23,7 @@ import calculator.aggregate.impl.coupling.NoccCalculator;
 import calculator.aggregate.impl.inheritance.MfaCalculator;
 import calculator.aggregate.impl.inheritance.NohCalculator;
 import calculator.aggregate.impl.responsibility.AnaCalculator;
+import com.github.javaparser.JavaParser;
 import com.github.javaparser.ParseResult;
 import com.github.javaparser.ParserConfiguration;
 import com.github.javaparser.StaticJavaParser;
@@ -47,7 +49,15 @@ import visitors.ClassVisitor;
 import java.io.File;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
@@ -58,12 +68,36 @@ public class ProjectMetricsAnalyzer {
 
     private final List<ClassMetricCalculator> calculators; // build once
 
+    /**
+     * Default number of analysis workers: the processor count, capped at 4. Every worker keeps its own
+     * symbol solver and caches, so memory grows with the worker count while the speed-up flattens out.
+     */
+    public static final int DEFAULT_THREADS = Math.min(4, Runtime.getRuntime().availableProcessors());
+
+    /** Number of analysis workers; 1 runs the original sequential path. */
+    @Getter
+    private final int threads;
+
+    /** Project class names; built once after indexing, read-only afterwards. */
+    private AnalysisBounds bounds;
+
     private final AtomicInteger fileAnalysisProgressPercentage = new AtomicInteger(1);
 
     private static final Logger logger = LogManager.getLogger(ProjectMetricsAnalyzer.class);
 
+    /**
+     * Creates an analyzer that uses {@link #DEFAULT_THREADS} workers.
+     */
     public ProjectMetricsAnalyzer(Project project) {
+        this(project, DEFAULT_THREADS);
+    }
+
+    /**
+     * @param threads number of analysis workers; 1 analyses files sequentially.
+     */
+    public ProjectMetricsAnalyzer(Project project, int threads) {
         this.project = project;
+        this.threads = Math.max(1, threads);
         this.calculators = buildCalculators();
     }
 
@@ -84,7 +118,12 @@ public class ProjectMetricsAnalyzer {
             logger.error("No classes could be identified! Exiting...");
             return -1;
         }
-        analyzeSourceRoots(sourceRoots);
+        bounds = new ProjectAnalysisBounds(project.getJavaFiles());
+        if (threads == 1) {
+            analyzeSourceRoots(sourceRoots);
+        } else {
+            analyzeSourceRootsInParallel(sourceRoots);
+        }
         aggregateProjectMetrics();
         return 0;
     }
@@ -187,6 +226,80 @@ public class ProjectMetricsAnalyzer {
         });
     }
 
+    /**
+     * Analyses files concurrently. JavaParser's symbol resolution (type-solver caches, data cached on AST
+     * nodes) is not thread-safe, so every worker gets its own parser configuration, symbol solver and
+     * freshly parsed compilation units. Nothing JavaParser-related is shared between workers; the only shared
+     * state is the project model, which is read-only here except for each class's own metrics, and each file
+     * (and therefore each class) is handled by exactly one worker.
+     */
+    private void analyzeSourceRootsInParallel(List<SourceRoot> sourceRoots) {
+        List<Path> files = new ArrayList<>();
+        for (SourceRoot sourceRoot : sourceRoots) {
+            try {
+                // Served from SourceRoot's cache filled during indexing; no re-parse.
+                sourceRoot.tryToParse().stream()
+                        .map(ParseResult::getResult)
+                        .flatMap(Optional::stream)
+                        .map(CompilationUnit::getStorage)
+                        .flatMap(Optional::stream)
+                        .map(CompilationUnit.Storage::getPath)
+                        .forEach(files::add);
+            } catch (Exception ignored) {
+            }
+        }
+
+        Queue<Path> queue = new ConcurrentLinkedQueue<>(files);
+        AtomicInteger analysedFiles = new AtomicInteger(1);
+        int workers = Math.clamp(files.size(), 1, threads);
+        logger.info("Analysing {} files with {} workers...", files.size(), workers);
+
+        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Future<?>> futures = new ArrayList<>();
+            for (int i = 0; i < workers; i++) {
+                futures.add(executor.submit(() -> runAnalysisWorker(queue, analysedFiles)));
+            }
+            for (Future<?> future : futures) {
+                awaitWorker(future);
+            }
+        }
+    }
+
+    private void runAnalysisWorker(Queue<Path> queue, AtomicInteger analysedFiles) {
+        // Same setup the sequential path gets from getProjectRoot(), but private to this worker.
+        SymbolSolverCollectionStrategy strategy = new SymbolSolverCollectionStrategy();
+        strategy.collect(Paths.get(project.getClonePath()));
+        JavaParser parser = new JavaParser(strategy.getParserConfiguration());
+
+        Path file;
+        while ((file = queue.poll()) != null) {
+            try {
+                parser.parse(file).getResult().ifPresent(this::analyzeCompilationUnit);
+            } catch (Exception ignored) {
+            }
+            int totalPct = analysedFiles.getAndIncrement() * 100 / Math.max(1, project.getJavaFiles().size());
+            logger.info("Analysing files ({}%)...", totalPct);
+            // Workers finish out of order; never let the reported progress go backwards.
+            fileAnalysisProgressPercentage.accumulateAndGet(totalPct != 0 ? totalPct : 1, Math::max);
+        }
+    }
+
+    private static void awaitWorker(Future<?> future) {
+        try {
+            future.get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while waiting for analysis workers", e);
+        } catch (ExecutionException e) {
+            // Mirror the sequential path: errors escaping per-file handling abort the analysis.
+            switch (e.getCause()) {
+                case Error error -> throw error;
+                case RuntimeException runtimeException -> throw runtimeException;
+                default -> throw new IllegalStateException(e.getCause());
+            }
+        }
+    }
+
     private void analyzeCompilationUnit(CompilationUnit cu) {
         if (cu.getStorage().isEmpty()) return;
         analyzeClassOrInterfaces(cu);
@@ -231,7 +344,7 @@ public class ProjectMetricsAnalyzer {
             try {
                 cl.accept(new ClassVisitor(
                         project.getJavaFiles(),
-                        new ProjectAnalysisBounds(project.getJavaFiles()),
+                        bounds,
                         rel,
                         calculators
                 ), null);
@@ -248,7 +361,7 @@ public class ProjectMetricsAnalyzer {
             try {
                 en.accept(new ClassVisitor(
                         project.getJavaFiles(),
-                        new ProjectAnalysisBounds(project.getJavaFiles()),
+                        bounds,
                         rel,
                         calculators
                 ), null);
