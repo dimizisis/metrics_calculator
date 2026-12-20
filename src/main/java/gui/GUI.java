@@ -90,9 +90,9 @@ public class GUI extends JFrame{
         setResizable(false);
         setBackground(new Color(227));
 
-        Objects.requireNonNull(calculateBtn).addActionListener(e -> startCalculation());
+        Objects.requireNonNull(calculateBtn).addActionListener(_ -> startCalculation());
 
-        Objects.requireNonNull(selectInDirBtn).addActionListener(arg0 -> {
+        Objects.requireNonNull(selectInDirBtn).addActionListener(_ -> {
             dirChooser.setCurrentDirectory(new File(System.getProperty("user.dir")));
             dirChooser.setDialogTitle("Choose Input Directory");
             dirChooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
@@ -100,7 +100,7 @@ public class GUI extends JFrame{
                 inputDirTextField.setText(dirChooser.getSelectedFile().getAbsolutePath());
         });
 
-        Objects.requireNonNull(selectOutDirBtn).addActionListener(arg0 -> {
+        Objects.requireNonNull(selectOutDirBtn).addActionListener(_ -> {
             dirChooser.setCurrentDirectory(new File(System.getProperty("user.dir")));
             dirChooser.setDialogTitle("Choose Output Directory");
             dirChooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
