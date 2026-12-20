@@ -74,21 +74,23 @@ java -XX:+UseCompactObjectHeaders -jar MetricsCalculator.jar -t 1 <project_root_
 
 The results are identical regardless of the number of threads. Each worker keeps its own parser and symbol solver, so memory usage grows with the thread count; if you run out of memory on a large project, lower ```-t``` or raise the heap size (e.g. ```java -XX:+UseCompactObjectHeaders -Xmx8g -jar ...```).
 
-The GUI always uses the default (one worker per processor, up to 4).
+The GUI always uses the default.
 
 ### 2. Instructions for use via GUI
 
-Double-clicking on ```MetricsCalculator.jar``` should bring up the following window:
+Double-clicking on ```MetricsCalculator.jar``` (or running it without arguments) opens the Metrics Calculator window:
 
 ![alt_text](https://i.imgur.com/OOVfE6T.png)
 
-where in the upper textbox should be placed (either with copy-paste, or with the Select button) the full path to the root folder of the project you want to analyze (before the ```src``` folders that is), while in the lower textbox the full path of the ```CSV``` file in which the metric results will be stored (the ```CSV``` filename is auto-generated: ```analysis_xxx.csv```).
+1. **Project folder**: the root folder of the project you want to analyze (the one that contains the ```src``` folders). Use **Browse…**, paste a path (quotes from Windows' *Copy as path* are fine), or simply **drag and drop the folder onto the window**.
+2. **Output folder** (optional): where the ```CSV``` file is saved. Leave it empty to save it in the project folder. The filename is auto-generated: ```analysis_xxx.csv```.
+3. Click **Analyze** or press **Enter**. The button is only enabled once the folders exist; otherwise the window tells you what is missing.
 
-Once the process is complete, the program will output a completion message (see screenshot below) and the results file should be created in the selected folder.
+While the analysis runs, a progress bar shows the current phase and the elapsed time. When it finishes, the window shows a summary, and the **Open CSV** and **Open folder** buttons open the result directly.
 
 ![alt_text](https://i.imgur.com/iDKLpCz.png)
 
-#### Note 1: The UI function has not been completely tested yet, errors may occur.
+The window remembers the last folders you used. It always analyses with the default number of threads (one per processor, up to 4); use the command line's ```-t``` option to choose a different number.
 
 ## Calculated metrics
 The generated comma separated values (```.csv```) file contains 27 (+1 extra) metrics from four different metrics suites. The order of the extracted metrics along with the metrics suite that they belong to is presented in the following table.  
