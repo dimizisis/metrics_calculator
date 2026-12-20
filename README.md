@@ -30,6 +30,7 @@ Licensed under MIT.
 ```
 
 ## Requirements
+- [JDK 25](https://adoptium.net/) or newer.
 - [Apache Maven](https://maven.apache.org/) project management and comprehension tool.  
 
 ## Build
@@ -43,7 +44,7 @@ This is a maven project. To compile the project execute the following command:
 Open a cmd window in the directory where ```MetricsCalculator.jar``` is located and run the following command:
 
 ```
-java -jar MetricsCalculator.jar <project_root_absolute_path> <outfilename>.csv
+java -jar MetricsCalculator.jar [-t <n>] <project_root_absolute_path> <outfilename>.csv
 ```
 
 where ```project_root_absolute_path``` and ```outfilename``` are the full path to the root folder of the project you want to parse (ie before the src folders) and the name of the CSV file in which the metric results will be stored, respectively (see also the screenshot below).
@@ -59,6 +60,19 @@ java -jar MetricsCalculator.jar <project_root_absolute_path> str
 If you want the results file to be saved in a specific folder, then you also enter the complete path to that folder and then ```<outfilename> .csv``` (eg ```C:/Users/results.csv```)
 
 Once the process is complete, the results file should be created.
+
+#### Multithreading
+
+By default, the analysis uses one worker thread per available processor. Use the ```-t``` (or ```--threads```) option to change this; ```-t 1``` runs the analysis sequentially:
+
+```
+java -jar MetricsCalculator.jar -t 4 <project_root_absolute_path> <outfilename>.csv
+java -jar MetricsCalculator.jar -t 1 <project_root_absolute_path> <outfilename>.csv
+```
+
+The results are identical regardless of the number of threads. Each worker keeps its own parser and symbol solver, so memory usage grows with the thread count; if you run out of memory on a large project, lower ```-t``` or raise the heap size (e.g. ```java -Xmx8g -jar ...```).
+
+The GUI always uses one worker per available processor.
 
 ### 2. Instructions for use via GUI
 
@@ -247,6 +261,8 @@ private void aggregateProjectMetrics() {
 
 ⚠️ **Important**: If your metric depends on other metrics, ensure it runs after them!
 
+⚠️ **Thread safety**: Single calculators are created once and shared by all analysis threads, so they must be stateless: keep all intermediate data in local variables, never in fields. Aggregate calculators run on a single thread after the per-class analysis has finished.
+
 ### Step 6: Add Getter/Setter to QualityMetrics
 
 If needed, add the metric field and methods to `QualityMetrics.java`:
@@ -287,4 +303,10 @@ If your metric needs data not currently in `ClassData`:
 
 ```bash
 mvn test
+```
+
+The test suite includes `ProjectMetricsAnalyzerParallelTest`, which checks that the parallel analysis produces exactly the same metrics as the sequential one (using this repository's sources). To run the same check against another project:
+
+```bash
+mvn test -Dtest=ProjectMetricsAnalyzerParallelTest -Dparity.project=/path/to/project
 ```
